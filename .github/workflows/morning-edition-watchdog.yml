@@ -1,0 +1,52 @@
+name: Morning Edition publication watchdog
+
+# Independent of ChatGPT tasks. This is a read-only freshness check, not a publisher.
+on:
+  schedule:
+    # 8:17 AM Eastern in winter; 9:17 AM Eastern in summer.
+    - cron: '17 13 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/morning-edition-watchdog.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Verify today's canonical publication
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+
+          today = datetime.datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+          def read_json(path):
+              return json.loads(Path(path).read_text(encoding="utf-8"))
+
+          latest = read_json("data/latest.json")
+          actual = latest.get("date")
+          if actual != today:
+              raise SystemExit(f"Morning Edition MISSING: expected {today}, latest published {actual}. Check primary and recovery tasks; do not send stale email.")
+          archive = read_json(f"data/archive/{today}.json")
+          if archive != latest:
+              raise SystemExit(f"Morning Edition INCOMPLETE: {today} archive differs from latest.json.")
+          pack = read_json(f"data/readers/{today}.json")
+          if pack.get("date") != today or not isinstance(pack.get("readers"), dict):
+              raise SystemExit(f"Morning Edition INCOMPLETE: invalid {today} reader pack.")
+          if not Path(f"editions/{today}.md").stat().st_size:
+              raise SystemExit(f"Morning Edition INCOMPLETE: empty {today} markdown edition.")
+          print(f"Morning Edition {today}: canonical publication files present and current.")
+          PY
